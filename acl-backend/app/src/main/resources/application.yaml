@@ -1,0 +1,31 @@
+spring:
+  application:
+    name: acl-backend
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8080/realms/Excelabs
+          jwk-set-uri: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}/protocol/openid-connect/certs
+  datasource:
+    url: jdbc:postgresql://localhost:5432/secure_ac
+    driver-class-name: org.postgresql.Driver
+    username: postgres
+    password: postgres
+
+server:
+  port: 8090
+
+jwt:
+  auth:
+    converter:
+      resource-id: excelabs-acl
+      principal-attribute: preferred_username
+
+keycloak:
+  url: http://localhost:8080
+  realm: Excelabs
+  client_id: excelabs-acl
+  client_secret: excelabs-acl
+
+
