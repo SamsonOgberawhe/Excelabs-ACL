@@ -2,6 +2,9 @@ package com.excelabs.aclbackend.controller;
 
 import com.excelabs.aclbackend.payloads.UserResponsePayload;
 import com.excelabs.aclbackend.payloads.request.UserRegistrationRequest;
+import com.excelabs.aclbackend.service.UserAuthenticationService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -10,6 +13,9 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/users")
 public class UserController {
+
+    @Autowired
+    private UserAuthenticationService userAuthenticationService;
 
     @GetMapping()
     @PreAuthorize("hasRole('client_user')")
@@ -24,14 +30,11 @@ public class UserController {
         return "admin user";
     }
 
-    @PostMapping
+    @PostMapping("/register")
+    @ResponseStatus(HttpStatus.CREATED)
     public UserResponsePayload create(@RequestBody UserRegistrationRequest userRegistrationRequest){
 
-
-        return UserResponsePayload.builder()
-//                .id()
-                .build();
-
+        return userAuthenticationService.register(userRegistrationRequest);
     }
 
 }

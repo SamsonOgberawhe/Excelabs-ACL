@@ -27,5 +27,8 @@ keycloak:
   realm: Excelabs
   client_id: excelabs-acl
   client_secret: excelabs-acl
+  grant_type: password
+  admin_username: exelabs-acl-admin
+  admin_password: admin
 
 
