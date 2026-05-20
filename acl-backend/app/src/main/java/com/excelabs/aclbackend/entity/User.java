@@ -22,10 +22,17 @@ public class User {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(unique = true, nullable = false)
     private String keycloakUserId;
 
     @Column(unique = true, nullable = false)
     private String username;
+
+    @Column()
+    private String firstname;
+
+    @Column()
+    private String lastname;
 
     @Column(nullable = false)
     private String password;

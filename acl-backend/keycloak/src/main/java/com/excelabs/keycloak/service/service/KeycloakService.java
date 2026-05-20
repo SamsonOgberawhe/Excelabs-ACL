@@ -6,23 +6,27 @@ import com.excelabs.keycloak.service.payloads.request.TokenRequestDto;
 import com.excelabs.keycloak.service.payloads.response.TokenResponse;
 import jakarta.ws.rs.core.Response;
 import lombok.extern.slf4j.Slf4j;
+import org.keycloak.OAuth2Constants;
 import org.keycloak.admin.client.CreatedResponseUtil;
 import org.keycloak.admin.client.Keycloak;
+import org.keycloak.admin.client.KeycloakBuilder;
+import org.keycloak.representations.AccessTokenResponse;
+import org.keycloak.representations.idm.ClientRepresentation;
 import org.keycloak.representations.idm.CredentialRepresentation;
+import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 @Service
 @Slf4j
@@ -37,7 +41,10 @@ public class KeycloakService {
     @Autowired
     Keycloak keycloak;
 
-    private final String CLIENT_USER_ROLE = "client-user";
+    @Autowired
+    BCryptPasswordEncoder passwordEncoder;
+
+    private final String CLIENT_USER_ROLE = "client_user";
 
     public TokenResponse getToken(TokenRequestDto tokenRequestDto) {
 
@@ -84,7 +91,6 @@ public class KeycloakService {
         user.setLastName(request.getLastName());
         user.setEnabled(true);
         user.setEmailVerified(false);
-        user.setClientRoles(Map.of("", List.of(CLIENT_USER_ROLE)));
 
         // Set initial password
         CredentialRepresentation credential = new CredentialRepresentation();
@@ -98,14 +104,104 @@ public class KeycloakService {
         if (response.getStatus() != 201) {
             String error = response.readEntity(String.class);
             log.error("Failed to create user: status={}, error={}", response.getStatus(), error);
-//            throw new KeycloakServiceException("User creation failed: " + error);
+            throw new RuntimeException("User creation failed: " + error);
         }
 
         // SDK utility that parses the Location header for you
         String userId = CreatedResponseUtil.getCreatedId(response);
         log.info("Created user {} with ID {}", request.getUsername(), userId);
 
+        // Assign default client role after user creation
+        assignClientRole(userId, keycloakConfig.getClient_id(), CLIENT_USER_ROLE);
+
         return userId;
     }
 
+    public void assignClientRole(String userId, String clientId, String roleName) {
+        String realm = keycloakConfig.getRealm();
+        log.info("Assigning role '{}' to user '{}' for client '{}' in realm '{}'", roleName, userId, clientId, realm);
+
+        // Get the client's internal UUID by clientId
+        List<ClientRepresentation> clients = keycloak.realm(realm)
+                .clients()
+                .findByClientId(clientId);
+
+        if (clients.isEmpty()) {
+            log.error("Client '{}' not found in realm '{}'", clientId, realm);
+            throw new RuntimeException("Client not found: " + clientId);
+        }
+
+        String clientUuid = clients.get(0).getId();
+        log.info("Found client '{}' with UUID '{}'", clientId, clientUuid);
+
+        // Get or create the role
+        RoleRepresentation role = getOrCreateClientRole(realm, clientUuid, roleName);
+
+        // Assign the role to the user
+        keycloak.realm(realm)
+                .users()
+                .get(userId)
+                .roles()
+                .clientLevel(clientUuid)
+                .add(List.of(role));
+
+        log.info("Assigned role '{}' from client '{}' to user '{}'", roleName, clientId, userId);
+    }
+
+    private RoleRepresentation getOrCreateClientRole(String realm, String clientUuid, String roleName) {
+        try {
+            return keycloak.realm(realm)
+                    .clients()
+                    .get(clientUuid)
+                    .roles()
+                    .get(roleName)
+                    .toRepresentation();
+        } catch (jakarta.ws.rs.NotFoundException e) {
+            log.info("Role '{}' not found, creating it...", roleName);
+            
+            RoleRepresentation newRole = new RoleRepresentation();
+            newRole.setName(roleName);
+            newRole.setDescription("Auto-created role: " + roleName);
+            
+            keycloak.realm(realm)
+                    .clients()
+                    .get(clientUuid)
+                    .roles()
+                    .create(newRole);
+            
+            log.info("Created role '{}'", roleName);
+            
+            // Fetch and return the created role
+            return keycloak.realm(realm)
+                    .clients()
+                    .get(clientUuid)
+                    .roles()
+                    .get(roleName)
+                    .toRepresentation();
+        }
+    }
+
+    public AccessTokenResponse login(String username, String password) {
+        log.info("Attempting login for user '{}' with client '{}' in realm '{}'", 
+                username, keycloakConfig.getClient_id(), keycloakConfig.getRealm());
+        try {
+            Keycloak userKeycloak = KeycloakBuilder.builder()
+                    .serverUrl(keycloakConfig.getUrl())
+                    .realm(keycloakConfig.getRealm())
+                    .clientId(keycloakConfig.getClient_id())
+                    .clientSecret(keycloakConfig.getClient_secret())
+                    .username(username)
+                    .password(password)
+                    .grantType(OAuth2Constants.PASSWORD)
+                    .build();
+
+            return userKeycloak.tokenManager().getAccessToken();
+        } catch (jakarta.ws.rs.BadRequestException e) {
+            log.error("Login failed for user '{}': Bad Request - Check if: 1) User exists in Keycloak, 2) Password is correct, 3) 'Direct Access Grants' is enabled on client", username);
+            throw new RuntimeException("Invalid username or password. Ensure the user exists and credentials are correct.", e);
+        } catch (Exception e) {
+            log.error("Login failed for user '{}': {}", username, e.getMessage());
+            throw new RuntimeException("Login failed: " + e.getMessage(), e);
+        }
+    }
 }
