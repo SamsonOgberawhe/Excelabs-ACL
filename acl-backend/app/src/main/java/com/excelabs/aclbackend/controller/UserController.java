@@ -7,6 +7,7 @@ import com.excelabs.aclbackend.service.UserAuthenticationService;
 import com.excelabs.keycloak.service.payloads.response.TokenResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -35,10 +36,10 @@ public class UserController {
     }
 
     @PostMapping("/register")
+//    @PreAuthorize("hasRole('client_admin')")
     @ResponseStatus(HttpStatus.CREATED)
     public UserResponsePayload create(@RequestBody UserRegistrationRequest userRegistrationRequest){
 
         return userAuthenticationService.register(userRegistrationRequest);
     }
-
 }

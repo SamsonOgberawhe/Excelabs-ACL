@@ -41,10 +41,9 @@ public class KeycloakService {
     @Autowired
     Keycloak keycloak;
 
-    @Autowired
-    BCryptPasswordEncoder passwordEncoder;
-
     private final String CLIENT_USER_ROLE = "client_user";
+    private final String UPDATE_PASSWORD = "UPDATE_PASSWORD";
+    private final String CONFIGURE_TOTP = "CONFIGURE_TOTP";
 
     public TokenResponse getToken(TokenRequestDto tokenRequestDto) {
 
@@ -90,13 +89,19 @@ public class KeycloakService {
         user.setFirstName(request.getFirstName());
         user.setLastName(request.getLastName());
         user.setEnabled(true);
-        user.setEmailVerified(false);
+        user.setTotp(false);
+        user.setRequiredActions(List.of(CONFIGURE_TOTP, UPDATE_PASSWORD));
+
+        //todo: update
+//        user.setEmailVerified(false);
 
         // Set initial password
         CredentialRepresentation credential = new CredentialRepresentation();
         credential.setType(CredentialRepresentation.PASSWORD);
         credential.setValue(request.getCredentials().get(0).getValue());
-        credential.setTemporary(true);
+
+        //todo: allow user to set password
+//        credential.setTemporary(true);
         user.setCredentials(List.of(credential));
 
         Response response = keycloak.realm(keycloakConfig.getRealm()).users().create(user);
@@ -113,6 +118,14 @@ public class KeycloakService {
 
         // Assign default client role after user creation
         assignClientRole(userId, keycloakConfig.getClient_id(), CLIENT_USER_ROLE);
+
+        keycloak.realm(keycloakConfig.getRealm())
+                .users()
+                .get(userId)
+                .executeActionsEmail(List.of(
+                        CONFIGURE_TOTP,
+                        UPDATE_PASSWORD
+                ));
 
         return userId;
     }
@@ -181,24 +194,28 @@ public class KeycloakService {
         }
     }
 
-    public AccessTokenResponse login(String username, String password) {
-        log.info("Attempting login for user '{}' with client '{}' in realm '{}'", 
+    public AccessTokenResponse login(String username, String password, String totp) {
+        log.info("Attempting login for user '{}' with client '{}' in realm '{}'",
                 username, keycloakConfig.getClient_id(), keycloakConfig.getRealm());
-        try {
-            Keycloak userKeycloak = KeycloakBuilder.builder()
-                    .serverUrl(keycloakConfig.getUrl())
-                    .realm(keycloakConfig.getRealm())
-                    .clientId(keycloakConfig.getClient_id())
-                    .clientSecret(keycloakConfig.getClient_secret())
-                    .username(username)
-                    .password(password)
-                    .grantType(OAuth2Constants.PASSWORD)
-                    .build();
 
-            return userKeycloak.tokenManager().getAccessToken();
-        } catch (jakarta.ws.rs.BadRequestException e) {
-            log.error("Login failed for user '{}': Bad Request - Check if: 1) User exists in Keycloak, 2) Password is correct, 3) 'Direct Access Grants' is enabled on client", username);
-            throw new RuntimeException("Invalid username or password. Ensure the user exists and credentials are correct.", e);
+        String url = keycloakConfig.getUrl() + "/realms/" + keycloakConfig.getRealm() + "/protocol/openid-connect/token";
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+
+        MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
+        formData.add("grant_type", "password");
+        formData.add("client_id", keycloakConfig.getClient_id());
+        formData.add("client_secret", keycloakConfig.getClient_secret());
+        formData.add("username", username);
+        formData.add("password", password);
+        formData.add("totp", totp);
+
+        HttpEntity<MultiValueMap<String, String>> entity = new HttpEntity<>(formData, headers);
+
+        try {
+            ResponseEntity<AccessTokenResponse> response = restTemplate.postForEntity(url, entity, AccessTokenResponse.class);
+            return response.getBody();
         } catch (Exception e) {
             log.error("Login failed for user '{}': {}", username, e.getMessage());
             throw new RuntimeException("Login failed: " + e.getMessage(), e);

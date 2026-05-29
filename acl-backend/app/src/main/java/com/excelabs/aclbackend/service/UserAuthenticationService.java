@@ -93,7 +93,7 @@ public class UserAuthenticationService {
     public TokenResponse login(LoginRequest loginRequest){
 
         AccessTokenResponse tokenResponse = keycloakService.login(loginRequest.getUsername(),
-                loginRequest.getPassword());
+                loginRequest.getPassword(), loginRequest.getOtp());
 
         return TokenResponse.builder()
                 .access_token(tokenResponse.getToken())
